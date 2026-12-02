@@ -1,0 +1,6 @@
+{
+  "name": "TubeHaus",
+  "description": "Private YouTube web client with a built-in YouTube engine, household library sync, SponsorBlock, DeArrow, and TV mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

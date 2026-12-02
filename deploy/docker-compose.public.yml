@@ -1,0 +1,103 @@
+# A hardened public TubeHaus: Anubis bot check, sign-up wall, load limits, nothing kept about
+# visitors' viewing. Run from the repo root:
+#   cp .env.example .env    (set TUBEHAUS_SITE / TUBEHAUS_URL and ANUBIS_KEY)
+#   docker compose --env-file .env -f deploy/docker-compose.public.yml up -d
+# Also firewall the box so the containers reach the internet only (see "Running a public instance").
+name: tubehaus-public
+
+x-hardening: &hard
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "1m"
+      max-file: "2"
+
+services:
+  caddy:
+    <<: *hard
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      TUBEHAUS_SITE: ${TUBEHAUS_SITE}
+    volumes:
+      - ./Caddyfile.public:/etc/caddy/Caddyfile:ro
+      - ../web:/srv/web:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 256
+
+  anubis:
+    <<: *hard
+    image: ghcr.io/techarohq/anubis:latest
+    environment:
+      BIND: ":8923"
+      TARGET: "http://caddy:8080"
+      POLICY_FNAME: /policy.yaml
+      ED25519_PRIVATE_KEY_HEX: ${ANUBIS_KEY}       # openssl rand -hex 32; keeps passes valid across restarts
+      SERVE_ROBOTS_TXT: "false"
+    volumes:
+      - ./anubis-policy.yaml:/policy.yaml:ro
+    cap_drop: [ALL]
+    read_only: true
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 256
+
+  tubehaus:
+    <<: *hard
+    image: ghcr.io/biolend83/tubehaus:latest
+    cap_add: [NET_ADMIN]       # WARP sets up its own routing, inside this container only
+    init: true                 # reaps finished helper processes (yt-dlp, ffmpeg)
+    environment:
+      HT_PUBLIC_URL: ${TUBEHAUS_URL}
+      HT_PUBLIC_MODE: "1"
+      HT_ACCOUNTS: "1"
+      HT_MAX_VIEWERS: ${TUBEHAUS_MAX_VIEWERS:-15}
+      HT_ADMIN_TOKEN: ${TUBEHAUS_ADMIN_TOKEN:-}     # opens /y/admin.html (usage counts); empty = off
+      HT_MAX_HEIGHT: ${TUBEHAUS_MAX_HEIGHT:-720}
+      HT_RATE_PER_MIN: ${TUBEHAUS_RATE_PER_MIN:-120}
+      HT_MAX_CONNECTIONS: "128"
+      HT_WHISPER_BIN: ""          # live captions use a whole CPU core; off on a public instance
+      HT_SUB_LANG: ${TUBEHAUS_SUB_LANG:-en}
+    volumes:
+      - data:/data
+      - warp:/var/lib/cloudflare-warp
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 768m
+    pids_limit: 256
+
+  bgutil:
+    <<: *hard
+    image: brainicism/bgutil-ytdlp-pot-provider
+    network_mode: "service:tubehaus"
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 256
+
+networks:
+  pub:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-thpub
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+
+volumes:
+  caddy-data:
+  caddy-config:
+  data:
+  warp:
